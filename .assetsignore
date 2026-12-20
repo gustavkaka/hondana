@@ -1,0 +1,6 @@
+.git
+.wrangler
+worker.js
+wrangler.jsonc
+README.md
+preview-*.png
