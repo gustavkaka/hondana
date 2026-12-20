@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "dev.workers.app_1014gustav.hondana.twa.hondana",
+        "sha256_cert_fingerprints": ["5D:27:9D:8D:DB:DB:3C:88:CB:77:01:76:C6:E2:AB:33:40:79:DD:BB:6A:1F:CC:46:9A:FD:7B:EA:39:4D:A0:D7"]
+      }
+    }]
