@@ -1,4 +1,4 @@
-const CACHE_NAME = 'hondana-v3'; // ★更新時はここを v4, v5 と上げていきます
+const CACHE_NAME = 'hondana-v5'; // ★更新時はここを v6, v7 と上げていきます
 
 // アプリの動作に必須のもの：どれか失敗したらインストール自体を失敗扱いにする
 const CORE_ASSETS = [
@@ -44,6 +44,8 @@ self.addEventListener('activate', (event) => {
 // ネットワーク優先（Network First）戦略：常に最新を取得し、オフライン時のみキャッシュを利用
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
+  // 同期API（メタデータ・ページ画像）はキャッシュしない。オフライン用ページはIndexedDB側にある
+  if (new URL(event.request.url).pathname.startsWith('/api/')) return;
 
   event.respondWith(
     fetch(event.request)
