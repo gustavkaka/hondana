@@ -447,6 +447,63 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     .field input:focus, .field select:focus { border-color: rgba(255,255,255,.32); }
     .field input[type="file"] { padding: 10px 13px; font-size: .85rem; color: var(--sub); }
 
+    /* ===== 取り込み確認シート ===== */
+    #confirmSheet {
+      position: absolute; inset: auto 0 0 0; max-height: 94%;
+      background: #202020; border-radius: 16px 16px 0 0;
+      display: flex; flex-direction: column;
+      transform: translateY(102%); transition: transform .28s cubic-bezier(.32,.9,.3,1);
+    }
+    .overlay.open #confirmSheet { transform: none; }
+    .confirm-head {
+      flex: none; padding: 22px 20px 12px; border-bottom: 1px solid var(--line);
+      position: relative;
+    }
+    .confirm-head h3 { margin: 0; font-size: 1.04rem; font-weight: 700; }
+    .confirm-head .note { color: var(--sub); font-size: .8rem; line-height: 1.6; margin: 6px 0 0; }
+    .confirm-bulk { display: flex; gap: 8px; margin-top: 12px; }
+    .confirm-bulk .btn { width: auto; flex: 1; padding: 9px 10px; font-size: .82rem; }
+    #confirmList {
+      overflow-y: auto; overscroll-behavior: contain; padding: 4px 20px 8px;
+    }
+    .confirm-item {
+      display: flex; gap: 14px; padding: 16px 0;
+      border-bottom: 1px solid var(--line);
+    }
+    .confirm-item:last-child { border-bottom: none; }
+    .confirm-cover {
+      width: 76px; aspect-ratio: 3 / 4.2; flex: none; border-radius: 4px;
+      overflow: hidden; background: var(--panel-2); align-self: flex-start;
+    }
+    .confirm-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .confirm-cover .no-cover {
+      width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
+      color: var(--sub); font-size: .72rem; font-weight: 600; text-align: center; padding: 6px;
+    }
+    .confirm-fields { flex: 1; min-width: 0; }
+    .confirm-file {
+      color: var(--faint); font-size: .74rem; line-height: 1.5; margin-bottom: 10px;
+      overflow-wrap: anywhere;
+    }
+    .confirm-fields .field { margin-bottom: 10px; }
+    .confirm-fields .field input, .confirm-fields .field select { padding: 9px 11px; font-size: .9rem; }
+    .confirm-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+    .confirm-local-row {
+      display: flex; align-items: center; gap: 12px; padding: 10px 0 2px;
+      border-top: 1px solid var(--line);
+    }
+    .confirm-local-row .grow { flex: 1; min-width: 0; }
+    .confirm-local-row .name { font-weight: 600; font-size: .88rem; }
+    .confirm-local-row .note { color: var(--sub); font-size: .76rem; margin-top: 2px; line-height: 1.55; }
+    .confirm-local-row.local .name { color: #c99aa6; }
+    .confirm-foot {
+      flex: none; padding: 12px 20px calc(16px + env(safe-area-inset-bottom));
+      border-top: 1px solid var(--line); background: #202020;
+    }
+    .confirm-summary { color: var(--sub); font-size: .8rem; text-align: center; margin-bottom: 10px; }
+    .confirm-actions { display: flex; gap: 10px; }
+    .confirm-actions .btn { flex: 1; width: auto; }
+
     /* ===== 取り込み進捗 ===== */
     #importProgress {
       position: fixed; left: 16px; right: 16px;
@@ -562,6 +619,8 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       .detail-actions .btn-row { flex: 1 1 320px; }
       #editSheet { left: 50%; right: auto; width: min(620px, 100vw); transform: translate(-50%, 102%); }
       .overlay.open #editSheet { transform: translate(-50%, 0); }
+      #confirmSheet { left: 50%; right: auto; width: min(680px, 100vw); transform: translate(-50%, 102%); }
+      .overlay.open #confirmSheet { transform: translate(-50%, 0); }
       .v-page { max-width: 860px; margin: 0 auto; }
       #importProgress { left: 50%; right: auto; width: min(560px, calc(100vw - 32px)); transform: translate(-50%, 16px); }
       #importProgress.open { transform: translate(-50%, 0); }
@@ -646,14 +705,14 @@ https://github.com/nodeca/pako/blob/main/LICENSE
         <div class="setting-row">
           <div class="grow">
             <div class="name">この端末だけに置く（同期しない）</div>
-            <div class="note">オンで取り込んだ本は倉庫へ送られません。この端末の中だけで読めます。</div>
+            <div class="note">ファイルを選んだ後の確認画面での初期値です。本ごとに変えられます。オンの本は倉庫へ送られません。</div>
           </div>
           <button class="toggle" id="importLocalOnlyToggle" aria-label="同期しない取り込みの切り替え"></button>
         </div>
       </div>
       <div class="panel">
         <h3>ファイルから取り込む</h3>
-        <p class="desc">ファイル名が「[サークル (作者)] タイトル (シリーズ)」形式なら、自動で分解します。</p>
+        <p class="desc">ファイルを選ぶと確認画面が出ます。タイトルや「同期しない」印を確かめてから取り込めます。ファイル名が「[サークル (作者)] タイトル (シリーズ)」形式なら、自動で分解します。</p>
         <div id="dropZone">
           <svg><use href="#i-upload"/></svg>
           <div class="dz-title">タップしてファイルを選ぶ</div>
@@ -743,6 +802,12 @@ https://github.com/nodeca/pako/blob/main/LICENSE
   <div class="overlay" id="editOverlay" style="z-index:65">
     <div class="scrim" data-close="edit"></div>
     <div id="editSheet"></div>
+  </div>
+
+  <!-- 取り込み確認 -->
+  <div class="overlay" id="confirmOverlay" style="z-index:66">
+    <div class="scrim" data-close="confirm"></div>
+    <div id="confirmSheet"></div>
   </div>
 
   <!-- リーダー -->
@@ -1036,6 +1101,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     function closeLayerUI(layer) {
       if (layer === 'detail') $('detailOverlay').classList.remove('open');
       if (layer === 'edit') $('editOverlay').classList.remove('open');
+      if (layer === 'confirm') discardPendingImports();
       if (layer === 'reader') closeReaderUI();
     }
     function requestCloseLayer(layer) {
@@ -1045,6 +1111,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     }
     window.addEventListener('popstate', () => {
       if ($('reader').classList.contains('open')) closeLayerUI('reader');
+      else if ($('confirmOverlay').classList.contains('open')) closeLayerUI('confirm');
       else if ($('editOverlay').classList.contains('open')) closeLayerUI('edit');
       else if ($('detailOverlay').classList.contains('open')) closeLayerUI('detail');
     });
@@ -1334,20 +1401,36 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       return book;
     }
 
-    async function importZip(file) {
+    /* ===== 取り込み確認 =====
+       ファイルを選んだ瞬間には本を作らない。まず候補として読み取り
+       （タイトル解析・ページ数・表紙）、確認画面で「同期しない」印などを
+       確かめてから「取り込む」で初めて作成・同期する。入れ忘れ事故防止。 */
+    let pendingImports = [];
+    let preparingImport = false;
+
+    function discardPendingImports() {
+      for (const c of pendingImports) {
+        if (c.coverUrl) URL.revokeObjectURL(c.coverUrl);
+      }
+      pendingImports = [];
+      $('confirmOverlay').classList.remove('open');
+    }
+
+    async function prepareZip(file) {
       const zip = await JSZip.loadAsync(file);
       const entries = Object.values(zip.files)
         .filter(entry => !entry.dir && IMAGE_EXT.test(entry.name)
           && !entry.name.includes('__MACOSX'))
         .sort((a, b) => naturalCompare(a.name, b.name));
       if (!entries.length) throw new Error('画像が見つかりませんでした');
-      const blobs = [];
-      for (let i = 0; i < entries.length; i++) {
-        setProgress(file.name + ' を開いています', i, entries.length);
-        blobs.push(await entries[i].async('blob'));
-      }
-      const meta = parseFileName(file.name);
-      return storeBook(meta, blobs, meta.title);
+      const coverBlob = await entries[0].async('blob');
+      return {
+        kind: 'zip', file, entries,
+        meta: parseFileName(file.name),
+        pageCount: entries.length,
+        fileLabel: file.name,
+        coverUrl: URL.createObjectURL(coverBlob)
+      };
     }
 
     // PDF部品はindex.html内蔵（外部CDNなし）。使う時だけBlobから評価する
@@ -1370,58 +1453,235 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       });
       return pdfJsPromise;
     }
-    async function importPdf(file) {
+    async function renderPdfPage(pdf, pageNum) {
+      const page = await pdf.getPage(pageNum);
+      const baseViewport = page.getViewport({ scale: 1 });
+      const scale = Math.min(2.2, 1600 / baseViewport.width);
+      const viewport = page.getViewport({ scale });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(viewport.width);
+      canvas.height = Math.round(viewport.height);
+      await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+      return new Promise(res => canvas.toBlob(res, 'image/jpeg', 0.88));
+    }
+    async function preparePdf(file) {
       const pdfjsLib = await loadPdfJs();
       const data = await file.arrayBuffer();
       const pdf = await pdfjsLib.getDocument({ data }).promise;
+      const coverBlob = pdf.numPages ? await renderPdfPage(pdf, 1) : null;
+      const pageCount = pdf.numPages;
+      if (pdf.destroy) pdf.destroy();
+      return {
+        kind: 'pdf', file,
+        meta: parseFileName(file.name),
+        pageCount,
+        fileLabel: file.name,
+        coverUrl: coverBlob ? URL.createObjectURL(coverBlob) : ''
+      };
+    }
+
+    function prepareImages(imageFiles) {
+      const sorted = [...imageFiles].sort((a, b) => naturalCompare(a.name, b.name));
+      const meta = sorted.length === 1
+        ? parseFileName(sorted[0].name)
+        : { title: '画像の本 ' + new Date().toLocaleDateString('ja-JP'), circle: '', author: '', series: '' };
+      return {
+        kind: 'images', files: sorted,
+        meta,
+        pageCount: sorted.length,
+        fileLabel: sorted.length === 1 ? sorted[0].name : sorted.length + '枚の画像',
+        coverUrl: URL.createObjectURL(sorted[0])
+      };
+    }
+
+    function confirmSummaryText() {
+      const local = pendingImports.filter(c => c.localOnly).length;
+      const sync = pendingImports.length - local;
+      const parts = [];
+      if (sync) parts.push(sync + '冊は倉庫へ同期');
+      if (local) parts.push(local + '冊はこの端末だけ');
+      return parts.join(' ／ ');
+    }
+    function updateConfirmSummary() {
+      const el = $('confirmSummary');
+      if (el) el.textContent = confirmSummaryText();
+      const btn = $('confirmImportBtn');
+      if (btn) btn.textContent = pendingImports.length + '冊を取り込む';
+    }
+
+    function openImportConfirm(candidates) {
+      pendingImports = candidates.map(c => Object.assign(c, {
+        shelf: settings.importShelf,
+        localOnly: !!settings.importLocalOnly
+      }));
+      const shelfOptions = sel => IMPORT_SHELVES.map(s =>
+        `<option value="${s.id}"${s.id === sel ? ' selected' : ''}>${s.label}</option>`).join('');
+      const itemHtml = (c, i) => `
+        <div class="confirm-item" data-idx="${i}">
+          <div class="confirm-cover">${c.coverUrl
+            ? `<img src="${c.coverUrl}" alt="">`
+            : `<div class="no-cover">${escapeHtml(c.meta.title)}</div>`}</div>
+          <div class="confirm-fields">
+            <div class="confirm-file">${escapeHtml(c.fileLabel)} ・ ${c.pageCount}ページ</div>
+            <div class="field"><label>タイトル</label>
+              <input data-field="title" value="${escapeHtml(c.meta.title)}"></div>
+            <div class="confirm-grid">
+              <div class="field"><label>サークル</label>
+                <input data-field="circle" value="${escapeHtml(c.meta.circle)}"></div>
+              <div class="field"><label>作者</label>
+                <input data-field="author" value="${escapeHtml(c.meta.author)}"></div>
+              <div class="field"><label>元作品・シリーズ</label>
+                <input data-field="series" value="${escapeHtml(c.meta.series)}"></div>
+              <div class="field"><label>棚</label>
+                <select data-field="shelf">${shelfOptions(c.shelf)}</select></div>
+            </div>
+            <div class="confirm-local-row${c.localOnly ? ' local' : ''}">
+              <div class="grow">
+                <div class="name">この端末だけに置く（同期しない）</div>
+                <div class="note">オンの本は目録もページも倉庫へ送られません。</div>
+              </div>
+              <button class="toggle${c.localOnly ? ' on' : ''}" data-local-toggle aria-label="この端末だけに置く切り替え"></button>
+            </div>
+          </div>
+        </div>`;
+      $('confirmSheet').innerHTML = `
+        <div class="confirm-head">
+          <div class="sheet-handle"></div>
+          <h3>取り込む前に確認</h3>
+          <p class="note">まだ本棚には入っていません。「同期しない」印とタイトルを確かめてから取り込んでね。</p>
+          ${pendingImports.length > 1 ? `
+          <div class="confirm-bulk">
+            <button class="btn sub" id="confirmAllLocal">すべて同期しない</button>
+            <button class="btn sub" id="confirmAllSync">すべて同期する</button>
+          </div>` : ''}
+        </div>
+        <div id="confirmList">${pendingImports.map(itemHtml).join('')}</div>
+        <div class="confirm-foot">
+          <div class="confirm-summary" id="confirmSummary"></div>
+          <div class="confirm-actions">
+            <button class="btn sub" id="confirmCancelBtn">やめる</button>
+            <button class="btn" id="confirmImportBtn">取り込む</button>
+          </div>
+        </div>`;
+      const sheet = $('confirmSheet');
+      sheet.querySelectorAll('.confirm-item').forEach(item => {
+        const c = pendingImports[Number(item.dataset.idx)];
+        item.querySelectorAll('[data-field]').forEach(input => {
+          input.addEventListener('input', () => {
+            if (input.dataset.field === 'shelf') c.shelf = input.value;
+            else c.meta[input.dataset.field] = input.value;
+          });
+        });
+        const toggle = item.querySelector('[data-local-toggle]');
+        toggle.addEventListener('click', () => {
+          c.localOnly = !c.localOnly;
+          toggle.classList.toggle('on', c.localOnly);
+          item.querySelector('.confirm-local-row').classList.toggle('local', c.localOnly);
+          updateConfirmSummary();
+        });
+      });
+      const setAllLocal = value => {
+        pendingImports.forEach(c => { c.localOnly = value; });
+        sheet.querySelectorAll('.confirm-item').forEach(item => {
+          item.querySelector('[data-local-toggle]').classList.toggle('on', value);
+          item.querySelector('.confirm-local-row').classList.toggle('local', value);
+        });
+        updateConfirmSummary();
+      };
+      const allLocalBtn = $('confirmAllLocal');
+      if (allLocalBtn) allLocalBtn.addEventListener('click', () => setAllLocal(true));
+      const allSyncBtn = $('confirmAllSync');
+      if (allSyncBtn) allSyncBtn.addEventListener('click', () => setAllLocal(false));
+      $('confirmCancelBtn').addEventListener('click', () => requestCloseLayer('confirm'));
+      $('confirmImportBtn').addEventListener('click', commitPendingImports);
+      updateConfirmSummary();
+      $('confirmList').scrollTop = 0;
+      $('confirmOverlay').classList.add('open');
+      pushLayer('confirm');
+    }
+
+    async function extractCandidateBlobs(c) {
+      if (c.kind === 'images') return c.files;
+      if (c.kind === 'zip') {
+        const blobs = [];
+        for (let i = 0; i < c.entries.length; i++) {
+          setProgress(c.meta.title + ' を開いています', i, c.entries.length);
+          blobs.push(await c.entries[i].async('blob'));
+        }
+        return blobs;
+      }
+      // pdf
+      const pdfjsLib = await loadPdfJs();
+      const data = await c.file.arrayBuffer();
+      const pdf = await pdfjsLib.getDocument({ data }).promise;
       const blobs = [];
       for (let i = 1; i <= pdf.numPages; i++) {
-        setProgress(file.name + ' を変換しています', i - 1, pdf.numPages);
-        const page = await pdf.getPage(i);
-        const baseViewport = page.getViewport({ scale: 1 });
-        const scale = Math.min(2.2, 1600 / baseViewport.width);
-        const viewport = page.getViewport({ scale });
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.round(viewport.width);
-        canvas.height = Math.round(viewport.height);
-        await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
-        blobs.push(await new Promise(res => canvas.toBlob(res, 'image/jpeg', 0.88)));
+        setProgress(c.meta.title + ' を変換しています', i - 1, pdf.numPages);
+        blobs.push(await renderPdfPage(pdf, i));
       }
-      const meta = parseFileName(file.name);
-      return storeBook(meta, blobs, meta.title);
+      if (pdf.destroy) pdf.destroy();
+      return blobs;
+    }
+
+    async function commitPendingImports() {
+      const candidates = pendingImports;
+      if (!candidates.length) return;
+      pendingImports = [];
+      requestCloseLayer('confirm');
+      let imported = 0;
+      for (const c of candidates) {
+        try {
+          const blobs = await extractCandidateBlobs(c);
+          await storeBook({
+            title: c.meta.title.trim() || '無題の本',
+            circle: c.meta.circle.trim(),
+            author: c.meta.author.trim(),
+            series: c.meta.series.trim(),
+            shelf: c.shelf,
+            mode: defaultModeFor(c.shelf),
+            localOnly: !!c.localOnly,
+            localOnlyAt: c.localOnly ? Date.now() : 0
+          }, blobs, c.meta.title);
+          imported++;
+        } catch (error) {
+          console.error(error);
+          toast('取り込みに失敗しました: ' + c.fileLabel);
+        }
+        if (c.coverUrl) URL.revokeObjectURL(c.coverUrl);
+      }
+      hideProgress();
+      renderAll();
+      if (imported) {
+        toast(imported + '冊を本棚に入れました');
+        showPage('shelf');
+      }
     }
 
     async function importFiles(fileList) {
       const files = Array.from(fileList);
-      if (!files.length) return;
+      if (!files.length || preparingImport) return;
+      preparingImport = true;
       const imageFiles = files.filter(f => IMAGE_EXT.test(f.name) || f.type.startsWith('image/'));
       const archiveFiles = files.filter(f => !imageFiles.includes(f));
-      let imported = 0;
+      const candidates = [];
       try {
         for (const file of archiveFiles) {
-          if (/\.pdf$/i.test(file.name)) { await importPdf(file); imported++; }
-          else if (/\.(zip|cbz)$/i.test(file.name)) { await importZip(file); imported++; }
-          else toast('対応していない形式です: ' + file.name);
+          try {
+            setProgress(file.name + ' を確認しています', 0, 0);
+            if (/\.pdf$/i.test(file.name)) candidates.push(await preparePdf(file));
+            else if (/\.(zip|cbz)$/i.test(file.name)) candidates.push(await prepareZip(file));
+            else toast('対応していない形式です: ' + file.name);
+          } catch (error) {
+            console.error(error);
+            toast('読み取れませんでした: ' + file.name);
+          }
         }
-        if (imageFiles.length) {
-          const sorted = imageFiles.sort((a, b) => naturalCompare(a.name, b.name));
-          const meta = sorted.length === 1
-            ? parseFileName(sorted[0].name)
-            : { title: '画像の本 ' + new Date().toLocaleDateString('ja-JP'), circle: '', author: '', series: '' };
-          await storeBook(meta, sorted, meta.title);
-          imported++;
-        }
-      } catch (error) {
-        console.error(error);
-        toast('取り込みに失敗しました: ' + error.message);
+        if (imageFiles.length) candidates.push(prepareImages(imageFiles));
       } finally {
         hideProgress();
-        renderAll();
-        if (imported) {
-          toast(imported + '冊を本棚に入れました');
-          showPage('shelf');
-        }
+        preparingImport = false;
       }
+      if (candidates.length) openImportConfirm(candidates);
     }
     $('dropZone').addEventListener('click', () => $('fileInput').click());
     $('fileInput').addEventListener('change', e => {
