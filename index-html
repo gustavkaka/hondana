@@ -181,6 +181,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     }
     .cover-badge .dot { width: 5px; height: 5px; border-radius: 50%; background: #8b93b8; }
     .cover-badge.done { color: #a9b8a4; }
+    .cover-badge.right { left: auto; right: 5px; color: #c9c9c9; }
     .cover-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: rgba(255,255,255,.16); z-index: 2; }
     .cover-progress .fill { height: 100%; background: var(--accent); }
     .title-band { padding: 7px 1px 0; }
@@ -337,6 +338,17 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     .toggle.on { background: #6e4a54; }
     .toggle.on::after { transform: translateX(20px); background: #ececec; }
     .version-note { text-align: center; color: var(--faint); font-size: .74rem; padding: 14px 0 4px; line-height: 1.7; }
+    .sync-status { color: var(--sub); font-size: .82rem; line-height: 1.65; margin: 0 0 12px; }
+    .sync-row { display: flex; gap: 8px; }
+    .sync-row .btn { width: auto; flex: 1; padding: 11px 14px; font-size: .88rem; }
+    .sync-input {
+      flex: 1; min-width: 0; background: var(--panel); border: 1px solid var(--line);
+      border-radius: 7px; color: var(--text); font-size: .95rem;
+      padding: 11px 13px; outline: none; transition: border-color .14s;
+    }
+    .sync-input:focus { border-color: rgba(255,255,255,.32); }
+    .sync-progress-track { height: 2px; background: var(--panel-3); overflow: hidden; margin: 0 0 12px; }
+    #syncProgressFill { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
 
     /* ===== 詳細（せり上がるシート） ===== */
     .overlay {
@@ -625,12 +637,19 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     <section class="page" id="page-import">
       <div class="page-pad">
         <div class="big-title">取り込む</div>
-        <p class="page-sub">本の中身は端末の中だけ。外には出ません。</p>
+        <p class="page-sub">設定で同期を接続すると、PCとスマホで同じ本棚になります。</p>
       </div>
       <div class="panel">
         <h3>入れる棚</h3>
         <p class="desc">取り込んだ本が入る棚を選んでね。</p>
         <div class="segmented" id="importShelfSeg"></div>
+        <div class="setting-row">
+          <div class="grow">
+            <div class="name">この端末だけに置く（同期しない）</div>
+            <div class="note">オンで取り込んだ本は倉庫へ送られません。この端末の中だけで読めます。</div>
+          </div>
+          <button class="toggle" id="importLocalOnlyToggle" aria-label="同期しない取り込みの切り替え"></button>
+        </div>
       </div>
       <div class="panel">
         <h3>ファイルから取り込む</h3>
@@ -685,11 +704,25 @@ https://github.com/nodeca/pako/blob/main/LICENSE
         </div>
       </div>
       <div class="panel">
+        <h3>同期（PC⇄スマホ）</h3>
+        <p class="desc">合言葉で接続すると、本の情報と全ページが倉庫（D1＋R2）にバックアップされ、PCで取り込んだ本がスマホにも届きます。ページは開いた時にダウンロードして端末に残るので、次からはオフラインでも読めます。</p>
+        <p class="sync-status" id="syncStatus">未接続</p>
+        <div class="sync-progress-track" id="syncProgressTrack" style="display:none"><div id="syncProgressFill"></div></div>
+        <div class="sync-row" id="syncConnectRow">
+          <input type="password" id="syncPasscode" class="sync-input" placeholder="合言葉" autocomplete="current-password">
+          <button class="btn" id="syncConnectBtn" style="flex:0 0 auto">接続</button>
+        </div>
+        <div class="sync-row" id="syncActionsRow" style="display:none">
+          <button class="btn sub" id="syncNowBtn">今すぐ同期</button>
+          <button class="btn sub" id="syncDisconnectBtn">接続を解除</button>
+        </div>
+      </div>
+      <div class="panel">
         <h3>バックアップ</h3>
         <p class="desc">本の情報（タイトル・サークル・タグ・進捗）をJSONで書き出します。ページ画像は含みません。</p>
         <button class="btn sub" id="exportMetaBtn">本の情報を書き出す</button>
       </div>
-      <div class="version-note">ほんだな v2<br>本の中身は端末内（IndexedDB）だけに保存されます</div>
+      <div class="version-note">ほんだな v2<br>本は端末内（IndexedDB）に保存され、同期接続時は倉庫にもバックアップされます</div>
     </section>
   </main>
 
@@ -794,7 +827,8 @@ https://github.com/nodeca/pako/blob/main/LICENSE
 
     /* ===== ほんだな v2 =====
        v1の機能骨格（HondanaDB / 取り込み / リーダー）を引き継ぎ、顔を全面作り直し。
-       本の中身は端末内（IndexedDB）だけ。サーバーに置くのはアプリの殻のみ。 */
+       本は端末内（IndexedDB）がローカル正本で、合言葉接続時はWorker + D1 + R2と
+       双方向同期する（未接続でも従来通りローカルだけで動く）。 */
 
     const SHELVES = [
       { id: 'all',      label: 'すべて' },
@@ -807,7 +841,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     const IMAGE_EXT = /\.(jpe?g|png|webp|gif|bmp|avif)$/i;
 
     const settings = Object.assign(
-      { direction: 'rtl', lighten: true, importShelf: 'favorite' },
+      { direction: 'rtl', lighten: true, importShelf: 'favorite', importLocalOnly: false },
       JSON.parse(localStorage.getItem('hondana-settings') || '{}')
     );
     function saveSettings() {
@@ -823,7 +857,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
 
     /* ===== データ層（IndexedDB・v1互換） =====
        本とページへのアクセスは下の db* 関数群に集約する。
-       将来API同期（Worker + D1 + R2）へ差し替える時は、ここだけを置き換える。 */
+       API同期はこの上に載せ、IndexedDBはオフラインキャッシュ兼ローカル正本として残す。 */
     const DB_NAME = 'HondanaDB';
     let dbPromise = null;
     function openDB() {
@@ -992,7 +1026,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       document.querySelectorAll('.tab-btn').forEach(b =>
         b.classList.toggle('active', b.dataset.page === name));
       $('appScroll').scrollTo(0, 0);
-      if (name === 'settings') updateStorageInfo();
+      if (name === 'settings') { updateStorageInfo(); updateSyncUI(); }
     }
     document.querySelectorAll('.tab-btn').forEach(btn =>
       btn.addEventListener('click', () => showPage(btn.dataset.page)));
@@ -1025,6 +1059,15 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       if (book.type === 'link') badge = '<div class="cover-badge"><span class="dot"></span>Discord</div>';
       else if (book.finished) badge = '<div class="cover-badge done">読了</div>';
       else if (book.progressPage > 0) badge = '<div class="cover-badge">' + pct + '%</div>';
+      let syncBadge = '';
+      if (book.localOnly) {
+        syncBadge = '<div class="cover-badge right">ローカルのみ</div>';
+      } else if (book.type === 'local' && (book.cachedCount == null ? book.pageCount : book.cachedCount) < book.pageCount) {
+        syncBadge = '<div class="cover-badge right">'
+          + ((book.cachedCount || 0) > 0 ? book.cachedCount + '/' + book.pageCount + ' DL済' : '未DL') + '</div>';
+      } else if (book.type === 'local' && syncToken() && (book.uploadedCount || 0) < book.pageCount) {
+        syncBadge = '<div class="cover-badge right">未UP</div>';
+      }
       const sub = book.circle || book.author || book.series || shelfLabel(book.shelf);
       return `
         <div class="book-card" data-id="${book.id}" role="button" aria-label="${escapeHtml(book.title)}">
@@ -1032,6 +1075,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
             ${url ? `<img src="${url}" alt="" loading="lazy">`
                   : `<div class="no-cover">${escapeHtml(book.title)}</div>`}
             ${badge}
+            ${syncBadge}
             ${pct > 0 && !book.finished
               ? `<div class="cover-progress"><div class="fill" style="width:${pct}%"></div></div>` : ''}
           </div>
@@ -1218,6 +1262,10 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     }
 
     /* ===== 取り込み ===== */
+    function renderImportLocalOnly() {
+      const el = $('importLocalOnlyToggle');
+      if (el) el.classList.toggle('on', !!settings.importLocalOnly);
+    }
     function renderImportShelf() {
       $('importShelfSeg').innerHTML = IMPORT_SHELVES.map(s =>
         `<button data-shelf="${s.id}" class="${s.id === settings.importShelf ? 'active' : ''}">${s.label}</button>`
@@ -1238,8 +1286,10 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     function hideProgress() { $('importProgress').classList.remove('open'); }
 
     async function storeBook(meta, pageBlobs, label) {
+      const newId = uid();
       const book = Object.assign({
-        id: uid(),
+        id: newId,
+        uid: newId,
         type: 'local',
         title: '無題の本', circle: '', author: '', series: '', tags: [],
         shelf: settings.importShelf,
@@ -1248,8 +1298,13 @@ https://github.com/nodeca/pako/blob/main/LICENSE
         pageSizes: [],
         progressPage: 0, finished: false,
         createdAt: Date.now(), lastReadAt: 0,
-        coverBlob: null, linkUrl: ''
+        coverBlob: null, linkUrl: '',
+        updatedAt: Date.now(), cachedCount: pageBlobs.length,
+        uploadedCount: 0, hasCover: false, coverDirty: false,
+        localOnly: !!settings.importLocalOnly, localOnlyAt: settings.importLocalOnly ? Date.now() : 0
       }, meta);
+      book.id = newId;
+      book.uid = newId;
       for (let i = 0; i < pageBlobs.length; i++) {
         setProgress(label || book.title, i, pageBlobs.length);
         let blob = pageBlobs[i];
@@ -1266,11 +1321,16 @@ https://github.com/nodeca/pako/blob/main/LICENSE
         if (i === 0) {
           const cover = await shrinkImage(blob, 480, 0.87);
           book.coverBlob = cover.blob;
+          book.hasCover = !!cover.blob;
+          book.coverDirty = !!cover.blob;
+          book.coverUpdatedAt = Date.now();
         }
       }
+      book.updatedAt = Date.now();
       await dbPutBook(book);
       books.push(book);
       setProgress(label || book.title, pageBlobs.length, pageBlobs.length);
+      scheduleSync();
       return book;
     }
 
@@ -1431,9 +1491,9 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     };
     async function pageUrl(index) {
       if (reader.urlCache.has(index)) return reader.urlCache.get(index);
-      const record = await dbGetPage(reader.book.id, index);
-      if (!record) return '';
-      const url = URL.createObjectURL(record.blob);
+      const blob = await getPageBlob(reader.book, index);
+      if (!blob) return '';
+      const url = URL.createObjectURL(blob);
       reader.urlCache.set(index, url);
       return url;
     }
@@ -1447,8 +1507,10 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       reader.book.progressPage = reader.page;
       reader.book.finished = reader.page >= reader.book.pageCount - 1;
       reader.book.lastReadAt = Date.now();
+      reader.book.updatedAt = reader.book.lastReadAt;
       clearTimeout(reader.saveTimer);
       reader.saveTimer = setTimeout(() => dbPutBook(reader.book), 350);
+      scheduleSync();
     }
     function updateReaderChrome() {
       $('readerPageNum').textContent = (reader.page + 1) + ' / ' + reader.book.pageCount;
@@ -1524,9 +1586,10 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       if (wrap) wrap.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
     }
     async function setReaderMode(mode, keepPage) {
+      const modeChanged = reader.book.mode !== mode;
       reader.mode = mode;
       reader.book.mode = mode;
-      dbPutBook(reader.book);
+      if (modeChanged) touchBook(reader.book);
       $('pageStage').style.display = mode === 'page' ? 'flex' : 'none';
       $('verticalStage').style.display = mode === 'vertical' ? 'block' : 'none';
       if (mode === 'page') {
@@ -1555,6 +1618,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       saveProgress();
       clearTimeout(reader.saveTimer);
       dbPutBook(reader.book);
+      scheduleSync(300);
       $('reader').classList.remove('open');
       clearReaderCache();
       reader.book = null;
@@ -1657,9 +1721,22 @@ https://github.com/nodeca/pako/blob/main/LICENSE
              : book.progressPage > 0 ? `<span class="meta-chip plain">${book.progressPage + 1}ページまで・${pct}%</span>` : ''));
       } else {
         meta += metaGroup('種類', '<span class="meta-chip plain">Discordリンクの本</span>');
+        if (book.localOnly) {
+          meta += metaGroup('同期', '<span class="meta-chip plain">ローカルのみ（同期しない）</span>');
+        }
       }
       if ((book.tags || []).length) {
         meta += metaGroup('タグ', book.tags.map(filterChip).join(''));
+      }
+      if (book.type === 'local') {
+        const cached = book.cachedCount == null ? book.pageCount : book.cachedCount;
+        const dlLabel = cached >= book.pageCount ? 'ダウンロード済み'
+          : cached > 0 ? cached + ' / ' + book.pageCount + 'ページ DL済み' : '未ダウンロード（開くと落とします）';
+        const upLabel = book.localOnly ? 'ローカルのみ（同期しない）'
+          : !syncToken() ? '同期未接続'
+          : (book.uploadedCount || 0) >= book.pageCount ? 'バックアップ済み' : 'バックアップ待ち';
+        meta += metaGroup('同期', `<span class="meta-chip plain">${dlLabel}</span>`
+          + `<span class="meta-chip plain">${upLabel}</span>`);
       }
       const readLabel = book.type === 'link' ? 'Discordで開く'
         : (book.progressPage > 0 && !book.finished ? `続きから読む（${book.progressPage + 1}ページ）` : '読む');
@@ -1709,7 +1786,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       if (restartBtn) restartBtn.addEventListener('click', async () => {
         book.progressPage = 0;
         book.finished = false;
-        await dbPutBook(book);
+        touchBook(book);
         openReader(book);
       });
       const exportBtn = $('detailExportBtn');
@@ -1717,6 +1794,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       $('detailEditBtn').addEventListener('click', () => showEdit(book));
       $('detailDeleteBtn').addEventListener('click', async () => {
         if (!confirm('「' + book.title + '」を削除しますか？')) return;
+        if (!book.localOnly) addTombstone(book); // ローカルのみの本は削除印も送らない
         await dbDeletePages(book.id);
         await dbDeleteBook(book.id);
         books = books.filter(b => b.id !== book.id);
@@ -1727,6 +1805,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
         clearDetailPreview();
         requestCloseLayer('detail');
         renderAll();
+        scheduleSync(300);
         toast('削除しました');
       });
 
@@ -1735,9 +1814,9 @@ https://github.com/nodeca/pako/blob/main/LICENSE
         const row = $('previewRow');
         const count = Math.min(8, book.pageCount);
         for (let i = 0; i < count; i++) {
-          const record = await dbGetPage(book.id, i);
-          if (!record || !$('detailOverlay').classList.contains('open')) break;
-          const pvUrl = URL.createObjectURL(record.blob);
+          const blob = await getPageBlob(book, i);
+          if (!blob || !$('detailOverlay').classList.contains('open')) break;
+          const pvUrl = URL.createObjectURL(blob);
           detailPreviewUrls.push(pvUrl);
           const pv = document.createElement('div');
           pv.className = 'pv';
@@ -1753,12 +1832,15 @@ https://github.com/nodeca/pako/blob/main/LICENSE
 
     async function exportBookZip(book) {
       toast('ZIPを作っています…');
-      const pages = await dbAllPages(book.id);
       const zip = new JSZip();
-      pages.forEach(page => {
-        const ext = page.blob.type.includes('png') ? 'png' : 'jpg';
-        zip.file(String(page.index + 1).padStart(4, '0') + '.' + ext, page.blob);
-      });
+      let missing = 0;
+      for (let i = 0; i < book.pageCount; i++) {
+        const blob = await getPageBlob(book, i);
+        if (!blob) { missing++; continue; }
+        const ext = blob.type.includes('png') ? 'png' : 'jpg';
+        zip.file(String(i + 1).padStart(4, '0') + '.' + ext, blob);
+      }
+      if (missing) toast(missing + 'ページ取得できませんでした（同期接続を確認してね）');
       const blob = await zip.generateAsync({ type: 'blob' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
@@ -1797,6 +1879,13 @@ https://github.com/nodeca/pako/blob/main/LICENSE
             <button data-mode="vertical" class="${book.mode === 'vertical' ? 'active' : ''}">縦読み</button>
             <button data-mode="page" class="${book.mode === 'page' ? 'active' : ''}">横読み</button>
           </div></div>`}
+        <div class="setting-row">
+          <div class="grow">
+            <div class="name">この端末だけに置く（同期しない）</div>
+            <div class="note">倉庫へ送らず、この端末の中だけで読めます。同期済みの本をオンにすると、倉庫からは消えます。</div>
+          </div>
+          <button class="toggle ${book.localOnly ? 'on' : ''}" id="editLocalOnlyToggle" aria-label="この端末だけに置く切り替え"></button>
+        </div>
         <div class="btn-row">
           <button class="btn sub" id="editCancelBtn">やめる</button>
           <button class="btn" id="editSaveBtn">保存する</button>
@@ -1805,6 +1894,11 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       pushLayer('edit');
 
       let editMode = book.mode;
+      let editLocalOnly = !!book.localOnly;
+      $('editLocalOnlyToggle').addEventListener('click', () => {
+        editLocalOnly = !editLocalOnly;
+        $('editLocalOnlyToggle').classList.toggle('on', editLocalOnly);
+      });
       document.querySelectorAll('#editModeSeg button').forEach(btn =>
         btn.addEventListener('click', () => {
           editMode = btn.dataset.mode;
@@ -1825,6 +1919,9 @@ https://github.com/nodeca/pako/blob/main/LICENSE
           if (coverFile) {
             const cover = await shrinkImage(coverFile, 480, 0.87);
             book.coverBlob = cover.blob;
+            book.hasCover = !!cover.blob;
+            book.coverDirty = !!cover.blob;
+            book.coverUpdatedAt = Date.now();
             if (coverUrls.has(book.id)) {
               URL.revokeObjectURL(coverUrls.get(book.id));
               coverUrls.delete(book.id);
@@ -1833,8 +1930,26 @@ https://github.com/nodeca/pako/blob/main/LICENSE
         } else {
           book.mode = editMode;
         }
+        ensureSyncFields(book);
+        if (editLocalOnly && !book.localOnly && !isNewLink) {
+          if (!confirm('「' + book.title + '」をこの端末だけに置きますか？\n倉庫からは消えて、この端末だけに残ります。他の端末でも消えます。')) return;
+        }
+        if (editLocalOnly && !book.localOnly) {
+          book.localOnly = true;
+          book.localOnlyAt = Date.now();
+          // 解除時に倉庫へ上げ直せるよう、アップロード状態を戻す
+          book.uploadedCount = 0;
+          book.coverDirty = !!book.coverBlob;
+        } else if (!editLocalOnly && book.localOnly) {
+          book.localOnly = false;
+          book.localOnlyAt = 0;
+          book.uploadedCount = 0;
+          book.coverDirty = !!book.coverBlob;
+        }
+        book.updatedAt = Date.now();
         await dbPutBook(book);
         if (isNewLink) books.push(book);
+        scheduleSync();
         requestCloseLayer('edit');
         renderAll();
         toast('保存しました');
@@ -1842,13 +1957,424 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       });
     }
     $('addLinkBtn').addEventListener('click', () => {
+      const linkId = uid();
       showEdit({
-        id: uid(), type: 'link', title: '', circle: '', author: '', series: '',
+        id: linkId, uid: linkId, type: 'link', title: '', circle: '', author: '', series: '',
         tags: [], shelf: 'discord', mode: 'vertical', pageCount: 0, pageSizes: [],
         progressPage: 0, finished: false, createdAt: Date.now(), lastReadAt: 0,
-        coverBlob: null, linkUrl: ''
+        coverBlob: null, linkUrl: '', updatedAt: Date.now(),
+        cachedCount: 0, uploadedCount: 0, hasCover: false, coverDirty: false,
+        localOnly: !!settings.importLocalOnly, localOnlyAt: settings.importLocalOnly ? Date.now() : 0
       }, true);
     });
+
+    /* ===== API同期（Worker + D1メタデータ + R2ページ画像） =====
+       端末内IndexedDBがローカル正本兼オフラインキャッシュ。
+       倉庫とは本ごとのuid＋更新時刻（新しい方勝ち）＋削除印で双方向同期する。
+       ページ画像は取り込んだ端末から全ページ上げ、他端末は開いた時に
+       ダウンロードしてIndexedDBへキャッシュする。未接続でも従来通り動く。 */
+    const SYNC_TOKEN_KEY = 'hondana-sync-token';
+    const SYNC_TOMB_KEY = 'hondana-sync-tombstones';
+    const SYNC_LAST_KEY = 'hondana-sync-last-at';
+    let syncInFlight = false;
+    let syncQueued = false;
+    let syncTimer = null;
+    let syncState = { status: 'idle', message: '', done: 0, total: 0 };
+
+    function syncToken() { return localStorage.getItem(SYNC_TOKEN_KEY) || ''; }
+    function loadTombstones() {
+      try { return JSON.parse(localStorage.getItem(SYNC_TOMB_KEY) || '[]'); } catch (e) { return []; }
+    }
+    function saveTombstones(list) {
+      localStorage.setItem(SYNC_TOMB_KEY, JSON.stringify(list));
+    }
+    function addTombstone(book) {
+      const uidValue = book.uid || book.id;
+      const list = loadTombstones().filter(t => t.uid !== uidValue);
+      list.push({ uid: uidValue, deletedAt: Date.now() });
+      saveTombstones(list);
+    }
+    // 既存データ互換: 同期用フィールドが無い本へ初期値を補う
+    function ensureSyncFields(book) {
+      let changed = false;
+      if (!book.uid) { book.uid = book.id; changed = true; }
+      if (!book.updatedAt) { book.updatedAt = book.lastReadAt || book.createdAt || Date.now(); changed = true; }
+      if (book.cachedCount == null) {
+        book.cachedCount = book.type === 'local' ? (book.pageCount || 0) : 0;
+        changed = true;
+      }
+      if (book.uploadedCount == null) { book.uploadedCount = 0; changed = true; }
+      if (book.hasCover == null) { book.hasCover = !!book.coverBlob; changed = true; }
+      if (book.coverDirty == null) { book.coverDirty = !!book.coverBlob; changed = true; }
+      if (book.coverUpdatedAt == null) { book.coverUpdatedAt = 0; changed = true; }
+      if (book.localOnly == null) { book.localOnly = false; changed = true; }
+      if (book.localOnlyAt == null) { book.localOnlyAt = 0; changed = true; }
+      return changed;
+    }
+    function bookRecord(book) {
+      ensureSyncFields(book);
+      const copy = Object.assign({}, book);
+      delete copy.coverBlob;
+      delete copy.cachedCount;
+      delete copy.coverDirty;
+      delete copy.localOnly;
+      delete copy.localOnlyAt;
+      copy.id = book.uid;
+      return copy;
+    }
+    function touchBook(book) {
+      ensureSyncFields(book);
+      book.updatedAt = Date.now();
+      dbPutBook(book);
+      scheduleSync();
+    }
+    function formatSyncTime(ts) {
+      if (!ts) return '';
+      const d = new Date(ts);
+      const pad = n => String(n).padStart(2, '0');
+      return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+    }
+    function updateSyncUI() {
+      const statusEl = $('syncStatus');
+      if (!statusEl) return;
+      const connected = !!syncToken();
+      $('syncConnectRow').style.display = connected ? 'none' : 'flex';
+      $('syncActionsRow').style.display = connected ? 'flex' : 'none';
+      const track = $('syncProgressTrack');
+      if (syncState.status === 'syncing') {
+        statusEl.textContent = syncState.message || '同期中…';
+        track.style.display = syncState.total > 0 ? 'block' : 'none';
+        $('syncProgressFill').style.width = syncState.total
+          ? Math.round(syncState.done / syncState.total * 100) + '%' : '0%';
+      } else if (syncState.status === 'error') {
+        statusEl.textContent = '同期に失敗しました: ' + syncState.message
+          + '。「今すぐ同期」で再試行できます。';
+        track.style.display = 'none';
+      } else if (!connected) {
+        statusEl.textContent = '未接続。この端末の中だけで動いています。';
+        track.style.display = 'none';
+      } else {
+        const last = Number(localStorage.getItem(SYNC_LAST_KEY) || 0);
+        statusEl.textContent = '接続済み' + (last ? '。最終同期 ' + formatSyncTime(last) : '。まだ同期していません');
+        track.style.display = 'none';
+      }
+    }
+    function setSyncState(status, message, done, total) {
+      syncState = { status, message: message || '', done: done || 0, total: total || 0 };
+      updateSyncUI();
+    }
+    function scheduleSync(delay) {
+      if (!syncToken()) return;
+      clearTimeout(syncTimer);
+      syncTimer = setTimeout(() => syncNow(), delay == null ? 1200 : delay);
+    }
+    async function syncApi(path, options) {
+      const opts = options || {};
+      const res = await fetch(path, Object.assign({}, opts, {
+        headers: Object.assign(
+          { authorization: 'Bearer ' + syncToken() },
+          opts.body && typeof opts.body === 'string' ? { 'content-type': 'application/json' } : {},
+          opts.headers || {})
+      }));
+      if (!res.ok) {
+        let message = 'HTTP ' + res.status;
+        try {
+          const data = await res.json();
+          if (data && data.error) message = data.error;
+        } catch (e) { /* 本文なし */ }
+        throw new Error(message);
+      }
+      return res;
+    }
+    async function syncApiJson(path, options) {
+      const res = await syncApi(path, options);
+      return res.json();
+    }
+    async function downloadBookImage(book, kind, index) {
+      const path = kind === 'cover'
+        ? '/api/books/' + encodeURIComponent(book.uid) + '/cover'
+        : '/api/books/' + encodeURIComponent(book.uid) + '/pages/' + index;
+      const res = await syncApi(path);
+      return res.blob();
+    }
+    // ページ取得: 端末内に無ければ倉庫から落としてキャッシュする
+    async function getPageBlob(book, index) {
+      const record = await dbGetPage(book.id, index);
+      if (record && record.blob) return record.blob;
+      if (book.localOnly || !syncToken() || !book.uid) return null;
+      try {
+        const blob = await downloadBookImage(book, 'page', index);
+        await dbPutPage({ bookId: book.id, index, blob });
+        ensureSyncFields(book);
+        book.cachedCount = Math.min(book.pageCount || 0, (book.cachedCount || 0) + 1);
+        dbPutBook(book);
+        return blob;
+      } catch (e) {
+        console.error(e);
+        return null;
+      }
+    }
+    async function deleteLocalBook(book) {
+      await dbDeletePages(book.id);
+      await dbDeleteBook(book.id);
+      books = books.filter(b => b.id !== book.id);
+      if (coverUrls.has(book.id)) {
+        URL.revokeObjectURL(coverUrls.get(book.id));
+        coverUrls.delete(book.id);
+      }
+    }
+    function mergePulledRecord(rec) {
+      let book = books.find(b => (b.uid || b.id) === rec.uid);
+      if (book) {
+        const coverBlob = book.coverBlob;
+        const cachedCount = book.cachedCount;
+        const coverDirty = book.coverDirty;
+        const localOnly = book.localOnly;
+        const localOnlyAt = book.localOnlyAt;
+        const coverStale = (rec.coverUpdatedAt || 0) > (book.coverUpdatedAt || 0);
+        Object.assign(book, rec);
+        if (coverStale && !coverDirty) book.coverBlob = null; // 新しい表紙を落とし直す
+        book.id = book.uid || rec.uid;
+        if (!coverStale || coverDirty) book.coverBlob = coverBlob || null;
+        book.cachedCount = cachedCount == null
+          ? (book.type === 'local' ? 0 : 0) : cachedCount;
+        book.coverDirty = !!coverDirty && !!coverBlob;
+        book.localOnly = !!localOnly;
+        book.localOnlyAt = localOnlyAt || 0;
+        ensureSyncFields(book);
+      } else {
+        book = Object.assign({
+          id: rec.uid, uid: rec.uid, type: 'local', title: '無題の本',
+          circle: '', author: '', series: '', tags: [], shelf: 'favorite',
+          mode: 'vertical', pageCount: 0, pageSizes: [], progressPage: 0,
+          finished: false, createdAt: Date.now(), lastReadAt: 0,
+          coverBlob: null, linkUrl: '', cachedCount: 0,
+          uploadedCount: 0, hasCover: false, coverDirty: false, localOnly: false, localOnlyAt: 0
+        }, rec);
+        book.localOnly = false;
+        book.localOnlyAt = 0;
+        book.id = rec.uid;
+        book.coverBlob = null;
+        book.cachedCount = 0;
+        book.coverDirty = false;
+        ensureSyncFields(book);
+        books.push(book);
+      }
+      return book;
+    }
+    // 1冊分の表紙＋全ページを倉庫へ上げる（欠けている分だけ。再試行で続きから）
+    async function uploadBookAssets(book, counter) {
+      if (book.localOnly) return;
+      ensureSyncFields(book);
+      const meta = await syncApiJson('/api/books/' + encodeURIComponent(book.uid) + '/pages/meta');
+      const remoteIndexes = new Set(meta.indexes || []);
+      if (book.coverBlob && (book.coverDirty || !meta.hasCover)) {
+        setSyncState('syncing', '「' + book.title + '」の表紙を上げています…', counter.done, counter.total);
+        await syncApi('/api/books/' + encodeURIComponent(book.uid) + '/cover', {
+          method: 'PUT',
+          headers: { 'content-type': book.coverBlob.type || 'image/jpeg' },
+          body: book.coverBlob
+        });
+        book.coverDirty = false;
+        book.hasCover = true;
+        counter.done++;
+      }
+      if (book.type === 'local') {
+        for (let i = 0; i < (book.pageCount || 0); i++) {
+          if (remoteIndexes.has(i)) continue;
+          const record = await dbGetPage(book.id, i);
+          if (!record || !record.blob) continue; // この端末に無いページは上げられない
+          setSyncState('syncing',
+            '「' + book.title + '」のページを上げています（' + (i + 1) + ' / ' + book.pageCount + '）…',
+            counter.done, counter.total);
+          await syncApi('/api/books/' + encodeURIComponent(book.uid) + '/pages/' + i, {
+            method: 'PUT',
+            headers: { 'content-type': record.blob.type || 'image/jpeg' },
+            body: record.blob
+          });
+          remoteIndexes.add(i);
+          counter.done++;
+          updateSyncUI();
+        }
+        book.uploadedCount = Math.min(book.pageCount || 0, remoteIndexes.size);
+      }
+      await syncApiJson('/api/books/' + encodeURIComponent(book.uid) + '/uploaded', {
+        method: 'POST',
+        body: JSON.stringify({ uploadedCount: book.uploadedCount || 0, hasCover: !!book.hasCover })
+      });
+      await dbPutBook(book);
+    }
+    async function syncNow() {
+      if (!syncToken()) { updateSyncUI(); return; }
+      if (syncInFlight) { syncQueued = true; return; }
+      syncInFlight = true;
+      setSyncState('syncing', '同期中…');
+      const errors = [];
+      try {
+        books.forEach(ensureSyncFields);
+        const meta = await syncApiJson('/api/books/meta');
+        const serverMap = new Map((meta.items || []).map(item => [item.uid, item]));
+        const localMap = new Map(books.map(book => [book.uid || book.id, book]));
+        let tombstones = loadTombstones();
+        const tombMap = new Map(tombstones.map(t => [t.uid, t]));
+        const pullUids = [];
+        const pushRecords = [];
+        const pushTombstones = [];
+        const deleteLocal = [];
+
+        for (const item of meta.items || []) {
+          const local = localMap.get(item.uid);
+          const tomb = tombMap.get(item.uid);
+          if (local && local.localOnly) {
+            // ローカルのみの本: 倉庫に残っていれば消す。pull/push/ローカル削除はしない
+            if (!item.deleted) {
+              pushTombstones.push({
+                uid: item.uid,
+                deletedAt: Math.max(Date.now(), local.localOnlyAt || 0, item.updatedAt || 0)
+              });
+            }
+            if (tomb) tombstones = tombstones.filter(t => t.uid !== item.uid);
+            continue;
+          }
+          if (item.deleted) {
+            if (local && item.updatedAt >= (local.updatedAt || 0)) deleteLocal.push(local);
+            else if (local) pushRecords.push(bookRecord(local)); // ローカルの方が新しい＝復活
+            if (tomb && item.updatedAt >= tomb.deletedAt) {
+              tombstones = tombstones.filter(t => t.uid !== item.uid);
+            }
+          } else if (!local) {
+            if (tomb && tomb.deletedAt >= item.updatedAt) pushTombstones.push(tomb);
+            else {
+              pullUids.push(item.uid);
+              if (tomb) tombstones = tombstones.filter(t => t.uid !== item.uid);
+            }
+          } else if (item.updatedAt > (local.updatedAt || 0)) {
+            pullUids.push(item.uid);
+          } else if ((local.updatedAt || 0) > item.updatedAt) {
+            pushRecords.push(bookRecord(local));
+          }
+        }
+        for (const book of books) {
+          if (!book.localOnly && !serverMap.has(book.uid)) pushRecords.push(bookRecord(book));
+        }
+        for (const tomb of tombstones) {
+          const tombLocal = localMap.get(tomb.uid);
+          if (tombLocal && tombLocal.localOnly) continue;
+          const item = serverMap.get(tomb.uid);
+          if (!item || (!item.deleted && tomb.deletedAt >= item.updatedAt)) {
+            if (!pushTombstones.some(t => t.uid === tomb.uid)) pushTombstones.push(tomb);
+          }
+        }
+
+        if (pushTombstones.length || pushRecords.length) {
+          setSyncState('syncing', '本の情報を送っています…');
+          await syncApiJson('/api/books/push', {
+            method: 'POST',
+            body: JSON.stringify({ records: pushRecords, tombstones: pushTombstones })
+          });
+          const pushedUids = new Set(pushTombstones.map(t => t.uid));
+          tombstones = tombstones.filter(t => !pushedUids.has(t.uid));
+        }
+        saveTombstones(tombstones);
+
+        for (const book of deleteLocal) await deleteLocalBook(book);
+
+        const pulledBooks = [];
+        for (let i = 0; i < pullUids.length; i += 50) {
+          setSyncState('syncing', '本の情報を受け取っています…');
+          const data = await syncApiJson('/api/books/pull', {
+            method: 'POST',
+            body: JSON.stringify({ uids: pullUids.slice(i, i + 50) })
+          });
+          for (const rec of data.records || []) pulledBooks.push(mergePulledRecord(rec));
+        }
+        // 表紙は同期時に落とす（ページ本体は開いた時に落とす）
+        for (const book of pulledBooks) {
+          if (book.hasCover && !book.coverBlob) {
+            try {
+              book.coverBlob = await downloadBookImage(book, 'cover');
+              if (coverUrls.has(book.id)) {
+                URL.revokeObjectURL(coverUrls.get(book.id));
+                coverUrls.delete(book.id);
+              }
+            } catch (e) {
+              errors.push('「' + book.title + '」の表紙: ' + e.message);
+            }
+          }
+          await dbPutBook(book);
+        }
+
+        // 全ページのバックアップ（欠けている分だけ）
+        const uploadTargets = books.filter(book => !book.localOnly &&
+          ((book.type === 'local' && (book.uploadedCount || 0) < (book.pageCount || 0))
+          || book.coverDirty));
+        const counter = {
+          done: 0,
+          total: uploadTargets.reduce((sum, book) =>
+            sum + Math.max(0, (book.pageCount || 0) - (book.uploadedCount || 0))
+            + (book.coverDirty ? 1 : 0), 0)
+        };
+        for (const book of uploadTargets) {
+          try {
+            await uploadBookAssets(book, counter);
+          } catch (e) {
+            console.error(e);
+            errors.push('「' + book.title + '」のアップロード: ' + e.message);
+          }
+        }
+
+        renderAll();
+        if (currentPage === 'settings') updateStorageInfo();
+        if (errors.length) {
+          setSyncState('error', errors[0] + (errors.length > 1 ? ' ほか' + (errors.length - 1) + '件' : ''));
+        } else {
+          localStorage.setItem(SYNC_LAST_KEY, String(Date.now()));
+          setSyncState('idle', '');
+        }
+      } catch (e) {
+        console.error(e);
+        setSyncState('error', e.message || String(e));
+      } finally {
+        syncInFlight = false;
+        updateSyncUI();
+        if (syncQueued) { syncQueued = false; scheduleSync(300); }
+      }
+    }
+    function wireSyncUI() {
+      const connectBtn = $('syncConnectBtn');
+      if (!connectBtn) return;
+      connectBtn.addEventListener('click', async () => {
+        const passcode = $('syncPasscode').value;
+        if (!passcode) { toast('合言葉を入れてね'); return; }
+        setSyncState('syncing', '接続しています…');
+        try {
+          const res = await fetch('/api/login', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ passcode })
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.token) throw new Error(data.error || 'HTTP ' + res.status);
+          localStorage.setItem(SYNC_TOKEN_KEY, data.token);
+          $('syncPasscode').value = '';
+          toast('同期に接続しました');
+          syncNow();
+        } catch (e) {
+          setSyncState('error', e.message || String(e));
+          toast('接続に失敗しました: ' + (e.message || e));
+        }
+      });
+      $('syncPasscode').addEventListener('keydown', e => {
+        if (e.key === 'Enter') connectBtn.click();
+      });
+      $('syncNowBtn').addEventListener('click', () => syncNow());
+      $('syncDisconnectBtn').addEventListener('click', () => {
+        localStorage.removeItem(SYNC_TOKEN_KEY);
+        setSyncState('idle', '');
+        toast('同期の接続を解除しました（本はこの端末に残ります）');
+      });
+      updateSyncUI();
+    }
 
     /* ===== 設定 ===== */
     function renderSettings() {
@@ -1884,6 +2410,8 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       const data = books.map(book => {
         const copy = Object.assign({}, book);
         delete copy.coverBlob;
+        delete copy.cachedCount;
+        delete copy.coverDirty;
         return copy;
       });
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
@@ -1897,9 +2425,21 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     /* ===== 起動 ===== */
     async function init() {
       renderImportShelf();
+      renderImportLocalOnly();
+      $('importLocalOnlyToggle').addEventListener('click', () => {
+        settings.importLocalOnly = !settings.importLocalOnly;
+        saveSettings();
+        renderImportLocalOnly();
+      });
       renderSettings();
+      wireSyncUI();
       books = await dbAllBooks();
+      for (const book of books) {
+        if (ensureSyncFields(book)) await dbPutBook(book);
+      }
       renderAll();
+      updateSyncUI();
+      scheduleSync(300);
       if (navigator.storage && navigator.storage.persist) {
         navigator.storage.persist();
       }
