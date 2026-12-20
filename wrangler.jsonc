@@ -1,0 +1,26 @@
+{
+  // Cloudflare Worker 設定。
+  // D1「hondana-db」は作成済み。R2バケット「hondana-pages」は
+  // Cloudflareダッシュボードで先に作成してからデプロイすること。
+  "name": "hondana",
+  "main": "worker.js",
+  "compatibility_date": "2025-12-01",
+  "assets": {
+    "directory": ".",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "hondana-db",
+      "database_id": "fb19bfb4-335c-4058-90a8-c80670bd54ea"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "PAGES",
+      "bucket_name": "hondana-pages"
+    }
+  ]
+}
