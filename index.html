@@ -1957,7 +1957,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
        等倍: タップ左右でページ送り・真ん中でUI出没・スワイプ送り（横読み）
        拡大中: 1本指パンだけ。ページ送りと縦スクロールは無効
        2本指ピンチで拡大、ダブルタップで拡大⇄等倍 */
-    const zoomState = { scale: 1, x: 0, y: 0, target: null };
+    const zoomState = { scale: 1, x: 0, y: 0, cx: 0, cy: 0, target: null };
     let chromeTimer = null;
     function hideChrome() {
       clearTimeout(chromeTimer);
@@ -1990,23 +1990,59 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       }
       $('reader').classList.toggle('zoomed', z.scale > 1);
     }
+    /* 対象画像の「変換前」表示矩形の中心。現在の矩形中心から適用中の
+       translate を引いて求める（letterbox の余白分もここに含まれる） */
+    function zoomBaseCenter(target) {
+      const rect = target.getBoundingClientRect();
+      const applied = target === zoomState.target;
+      return {
+        x: rect.left + rect.width / 2 - (applied ? zoomState.x : 0),
+        y: rect.top + rect.height / 2 - (applied ? zoomState.y : 0)
+      };
+    }
+    /* パン範囲は元の表示矩形基準：拡大後の矩形が元の矩形を覆う範囲まで。
+       これで画像の端までちょうど寄せられ、focal point も逃げない。
+       拡大後も画面より小さい軸は中央（縦読みの縦軸は元の位置）に戻す */
     function clampPan() {
       const z = zoomState;
       if (!z.target) return;
-      const maxX = Math.max(0, (z.target.offsetWidth * z.scale - window.innerWidth) / 2);
-      const maxY = Math.max(0, (z.target.offsetHeight * z.scale - window.innerHeight) / 2);
-      z.x = Math.max(-maxX, Math.min(maxX, z.x));
-      z.y = Math.max(-maxY, Math.min(maxY, z.y));
+      const w = z.target.offsetWidth, h = z.target.offsetHeight;
+      if (w * z.scale <= window.innerWidth) z.x = window.innerWidth / 2 - z.cx;
+      else {
+        const maxX = w * (z.scale - 1) / 2;
+        z.x = Math.max(-maxX, Math.min(maxX, z.x));
+      }
+      if (h * z.scale <= window.innerHeight) {
+        z.y = reader.mode === 'page' ? window.innerHeight / 2 - z.cy : 0;
+      } else {
+        const maxY = h * (z.scale - 1) / 2;
+        z.y = Math.max(-maxY, Math.min(maxY, z.y));
+      }
     }
     function setZoom(scale, x, y, target) {
       if (target && zoomState.target && zoomState.target !== target) resetZoom();
-      if (target) zoomState.target = target;
+      if (target) {
+        const c = zoomBaseCenter(target);
+        zoomState.cx = c.x;
+        zoomState.cy = c.y;
+        zoomState.target = target;
+      }
       zoomState.scale = Math.max(1, Math.min(4, scale));
       zoomState.x = x;
       zoomState.y = y;
       if (zoomState.scale <= 1.01) { zoomState.scale = 1; zoomState.x = 0; zoomState.y = 0; }
       clampPan();
       applyZoom();
+    }
+    /* focal point（摘まんだ中心／タップ位置）の下の画像点をその場に留めたまま
+       scale へ変える translate を求める。画面座標 = 中心 + translate + scale×(画像点-中心) */
+    function focalTranslate(target, fromScale, fromX, fromY, fromFocal, toScale, toFocal) {
+      const c = zoomBaseCenter(target);
+      const ratio = toScale / fromScale;
+      return {
+        x: toFocal.x - c.x - ratio * (fromFocal.x - c.x - fromX),
+        y: toFocal.y - c.y - ratio * (fromFocal.y - c.y - fromY)
+      };
     }
     function resetZoom() {
       if (zoomState.target) {
@@ -2081,11 +2117,16 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       gesture.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (gesture.mode === 'pinch' && gesture.pointers.size >= 2) {
         const center = pointerCenter();
-        const scale = gesture.pinchScale * pointerDistance() / gesture.pinchDist;
-        setZoom(scale,
-          gesture.panStartX + center.x - gesture.pinchCenterX,
-          gesture.panStartY + center.y - gesture.pinchCenterY,
-          zoomState.target || zoomTargetForEvent(e));
+        const target = zoomState.target || zoomTargetForEvent(e);
+        if (target) {
+          const scale = Math.max(1, Math.min(4,
+            gesture.pinchScale * pointerDistance() / gesture.pinchDist));
+          const t = focalTranslate(target,
+            gesture.pinchScale, gesture.panStartX, gesture.panStartY,
+            { x: gesture.pinchCenterX, y: gesture.pinchCenterY },
+            scale, center);
+          setZoom(scale, t.x, t.y, target);
+        }
         e.preventDefault();
         return;
       }
@@ -2142,10 +2183,9 @@ https://github.com/nodeca/pako/blob/main/LICENSE
           const target = zoomTargetForEvent(e);
           if (target) {
             const scale = 2.5;
-            setZoom(scale,
-              -(scale - 1) * (e.clientX - window.innerWidth / 2),
-              -(scale - 1) * (e.clientY - window.innerHeight / 2),
-              target);
+            const tap = { x: e.clientX, y: e.clientY };
+            const t = focalTranslate(target, 1, 0, 0, tap, scale, tap);
+            setZoom(scale, t.x, t.y, target);
           }
         }
         return;
