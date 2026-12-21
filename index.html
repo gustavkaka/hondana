@@ -56,7 +56,12 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     }
     button { font-family: inherit; color: inherit; background: none; border: none; cursor: pointer; }
     input, select { font-family: inherit; }
-    img { user-select: none; -webkit-user-drag: none; }
+    img {
+      user-select: none; -webkit-user-select: none;
+      -webkit-user-drag: none; -webkit-touch-callout: none;
+    }
+    body { -webkit-touch-callout: none; }
+    input, textarea, select { user-select: text; -webkit-user-select: text; }
     ::-webkit-scrollbar { width: 0; height: 0; }
 
     /* ===== 固定ヘッダー（検索常駐） ===== */
@@ -411,11 +416,22 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     .meta-chip.plain { color: var(--sub); cursor: default; }
     .meta-chip.plain:active { background: var(--panel-2); }
     .preview-head { padding: 16px 20px 10px; font-weight: 700; font-size: .94rem; }
-    #previewRow { display: flex; gap: 10px; overflow-x: auto; padding: 0 20px 6px; }
+    #previewRow {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
+      padding: 0 20px 6px;
+    }
     #previewRow .pv {
-      width: 100px; aspect-ratio: 3 / 4.2; flex: none; border-radius: 4px;
+      aspect-ratio: 3 / 4.2; border-radius: 4px;
       overflow: hidden; background: var(--panel); position: relative; cursor: pointer;
     }
+    #previewRow .pv.current { outline: 2px solid var(--accent); outline-offset: -2px; }
+    #previewRow .pv.unavailable { opacity: .45; }
+    #detailDownloadProgress { flex: 1 1 100%; display: none; }
+    #detailDownloadProgress.open { display: block; }
+    .dl-track { height: 2px; background: var(--panel-3); overflow: hidden; }
+    #detailDownloadFill { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+    #detailDownloadLabel { color: var(--sub); font-size: .76rem; margin-top: 6px; }
+    .btn:disabled { opacity: .55; cursor: default; }
     #previewRow .pv img { width: 100%; height: 100%; object-fit: cover; display: block; }
     #previewRow .pv span {
       position: absolute; right: 5px; bottom: 5px;
@@ -538,14 +554,23 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     #verticalStage {
       position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden;
       overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+      touch-action: pan-y;
     }
+    #reader.zoomed #verticalStage { overflow: hidden; touch-action: none; }
     .v-page { width: 100%; background: #0a0a0a; }
-    .v-page img { width: 100%; height: 100%; object-fit: contain; display: block; }
+    .v-page img {
+      width: 100%; height: 100%; object-fit: contain; display: block;
+      transform-origin: center center; will-change: transform;
+    }
     #pageStage {
       position: absolute; inset: 0; display: none;
       align-items: center; justify-content: center; overflow: hidden;
+      touch-action: none;
     }
-    #pageImg { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
+    #pageImg {
+      max-width: 100%; max-height: 100%; object-fit: contain; display: block;
+      transform-origin: center center; will-change: transform;
+    }
     #readerLoading {
       position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
       color: var(--sub); font-size: .85rem; font-weight: 600; pointer-events: none;
@@ -613,7 +638,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
         grid-template-columns: 1fr 1fr; gap: 4px 36px;
       }
       .preview-head, #previewRow, .detail-actions { padding-left: 36px; padding-right: 36px; }
-      #previewRow .pv { width: 122px; }
+      #previewRow { grid-template-columns: repeat(6, 1fr); }
       .detail-actions { flex-direction: row; flex-wrap: wrap; }
       .detail-actions .btn { flex: 1 1 200px; }
       .detail-actions .btn-row { flex: 1 1 320px; }
@@ -980,6 +1005,21 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       }));
     }
 
+    function dbCachedPageIndexes(bookId) {
+      return openDB().then(db => new Promise((resolve, reject) => {
+        const transaction = db.transaction(['pages'], 'readonly');
+        const req = transaction.objectStore('pages').index('bookId')
+          .openKeyCursor(IDBKeyRange.only(bookId));
+        const indexes = [];
+        req.onsuccess = () => {
+          const cursor = req.result;
+          if (cursor) { indexes.push(cursor.primaryKey[1]); cursor.continue(); }
+        };
+        transaction.oncomplete = () => resolve(indexes);
+        transaction.onerror = () => reject(transaction.error);
+      }));
+    }
+
     /* ===== ユーティリティ ===== */
     const $ = id => document.getElementById(id);
     const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
@@ -1099,7 +1139,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     // レイヤー（詳細/編集/リーダー）はhistoryに積み、戻る操作で1段ずつ閉じる
     function pushLayer(layer) { history.pushState({ layer }, ''); }
     function closeLayerUI(layer) {
-      if (layer === 'detail') $('detailOverlay').classList.remove('open');
+      if (layer === 'detail') { $('detailOverlay').classList.remove('open'); clearDetailPreview(); }
       if (layer === 'edit') $('editOverlay').classList.remove('open');
       if (layer === 'confirm') discardPendingImports();
       if (layer === 'reader') closeReaderUI();
@@ -1782,6 +1822,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       $('modePageBtn').classList.toggle('active', reader.mode === 'page');
     }
     async function showPageMode(index) {
+      resetZoom();
       reader.page = Math.max(0, Math.min(index, reader.book.pageCount - 1));
       $('readerLoading').style.display = 'flex';
       $('pageImg').src = await pageUrl(reader.page);
@@ -1846,6 +1887,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       if (wrap) wrap.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
     }
     async function setReaderMode(mode, keepPage) {
+      resetZoom();
       const modeChanged = reader.book.mode !== mode;
       reader.mode = mode;
       reader.book.mode = mode;
@@ -1869,7 +1911,8 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       reader.page = Math.min(book.progressPage || 0, Math.max(0, book.pageCount - 1));
       $('readerTitle').textContent = book.title;
       $('reader').classList.add('open');
-      $('reader').classList.remove('chrome-hidden');
+      $('reader').classList.add('chrome-hidden'); // UIはデフォルト非表示（絵だけ）
+      resetZoom();
       setReaderMode(book.mode || defaultModeFor(book.shelf), reader.page);
       pushLayer('reader');
     }
@@ -1880,6 +1923,8 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       dbPutBook(reader.book);
       scheduleSync(300);
       $('reader').classList.remove('open');
+      hideChrome();
+      resetZoom();
       clearReaderCache();
       reader.book = null;
       renderAll();
@@ -1894,11 +1939,12 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       if (reader.mode !== 'page') setReaderMode('page', reader.page);
     });
     $('readerSlider').addEventListener('input', e => {
+      showChrome();
       const value = Number(e.target.value);
       const index = settings.direction === 'rtl' && reader.mode === 'page'
         ? (reader.book.pageCount - 1 - value) : value;
       if (reader.mode === 'page') showPageMode(index);
-      else { reader.page = index; scrollVerticalTo(index, false); updateReaderChrome(); saveProgress(); }
+      else { resetZoom(); reader.page = index; scrollVerticalTo(index, false); updateReaderChrome(); saveProgress(); }
     });
     function turnPage(delta) {
       if (reader.mode !== 'page') return;
@@ -1907,42 +1953,234 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       if (next >= reader.book.pageCount) { toast('最後のページです'); return; }
       showPageMode(next);
     }
-    $('pageStage').addEventListener('click', e => {
-      const x = e.clientX / window.innerWidth;
-      if (x > 0.36 && x < 0.64) {
-        $('reader').classList.toggle('chrome-hidden');
-        return;
+    /* ===== リーダージェスチャ（ズーム／UI／ページ送りの状態分離） =====
+       等倍: タップ左右でページ送り・真ん中でUI出没・スワイプ送り（横読み）
+       拡大中: 1本指パンだけ。ページ送りと縦スクロールは無効
+       2本指ピンチで拡大、ダブルタップで拡大⇄等倍 */
+    const zoomState = { scale: 1, x: 0, y: 0, target: null };
+    let chromeTimer = null;
+    function hideChrome() {
+      clearTimeout(chromeTimer);
+      chromeTimer = null;
+      $('reader').classList.add('chrome-hidden');
+    }
+    function showChrome() {
+      $('reader').classList.remove('chrome-hidden');
+      clearTimeout(chromeTimer);
+      chromeTimer = setTimeout(hideChrome, 2600);
+    }
+    function toggleChrome() {
+      if ($('reader').classList.contains('chrome-hidden')) showChrome();
+      else hideChrome();
+    }
+    document.querySelectorAll('.reader-bar').forEach(bar =>
+      bar.addEventListener('pointerdown', () => {
+        if (!$('reader').classList.contains('chrome-hidden')) showChrome();
+      }));
+    function applyZoom() {
+      const z = zoomState;
+      if (z.target) {
+        z.target.style.transform = z.scale > 1
+          ? 'translate(' + z.x + 'px,' + z.y + 'px) scale(' + z.scale + ')' : '';
+        const wrap = z.target.closest('.v-page');
+        if (wrap) {
+          wrap.style.position = z.scale > 1 ? 'relative' : '';
+          wrap.style.zIndex = z.scale > 1 ? '2' : '';
+        }
       }
+      $('reader').classList.toggle('zoomed', z.scale > 1);
+    }
+    function clampPan() {
+      const z = zoomState;
+      if (!z.target) return;
+      const maxX = Math.max(0, (z.target.offsetWidth * z.scale - window.innerWidth) / 2);
+      const maxY = Math.max(0, (z.target.offsetHeight * z.scale - window.innerHeight) / 2);
+      z.x = Math.max(-maxX, Math.min(maxX, z.x));
+      z.y = Math.max(-maxY, Math.min(maxY, z.y));
+    }
+    function setZoom(scale, x, y, target) {
+      if (target && zoomState.target && zoomState.target !== target) resetZoom();
+      if (target) zoomState.target = target;
+      zoomState.scale = Math.max(1, Math.min(4, scale));
+      zoomState.x = x;
+      zoomState.y = y;
+      if (zoomState.scale <= 1.01) { zoomState.scale = 1; zoomState.x = 0; zoomState.y = 0; }
+      clampPan();
+      applyZoom();
+    }
+    function resetZoom() {
+      if (zoomState.target) {
+        zoomState.target.style.transform = '';
+        const wrap = zoomState.target.closest('.v-page');
+        if (wrap) { wrap.style.position = ''; wrap.style.zIndex = ''; }
+      }
+      zoomState.scale = 1;
+      zoomState.x = 0;
+      zoomState.y = 0;
+      zoomState.target = null;
+      const readerEl = $('reader');
+      if (readerEl) readerEl.classList.remove('zoomed');
+    }
+    function zoomTargetForEvent(e) {
+      if (reader.mode === 'page') return $('pageImg');
+      const wrap = e.target.closest ? e.target.closest('.v-page') : null;
+      return wrap ? wrap.querySelector('img') : null;
+    }
+    function readerTapAction(clientX) {
+      if (reader.mode === 'vertical') { toggleChrome(); return; }
+      const x = clientX / window.innerWidth;
+      if (x > 0.36 && x < 0.64) { toggleChrome(); return; }
       const tappedRight = x >= 0.64;
       const forward = settings.direction === 'rtl' ? !tappedRight : tappedRight;
       turnPage(forward ? 1 : -1);
-    });
-    let touchStart = null;
-    $('verticalStage').addEventListener('touchstart', e => {
-      touchStart = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() };
-    }, { passive: true });
-    $('verticalStage').addEventListener('touchend', e => {
-      if (!touchStart) return;
-      const dx = Math.abs(e.changedTouches[0].clientX - touchStart.x);
-      const dy = Math.abs(e.changedTouches[0].clientY - touchStart.y);
-      if (dx < 12 && dy < 12 && Date.now() - touchStart.t < 350) {
-        $('reader').classList.toggle('chrome-hidden');
+    }
+    const gesture = {
+      pointers: new Map(), mode: null,
+      startX: 0, startY: 0, startT: 0,
+      pinchDist: 0, pinchScale: 1, pinchCenterX: 0, pinchCenterY: 0,
+      panStartX: 0, panStartY: 0,
+      lastTapT: 0, lastTapX: 0, lastTapY: 0, tapTimer: null,
+      suppressClickUntil: 0
+    };
+    function pointerDistance() {
+      const pts = Array.from(gesture.pointers.values());
+      return Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+    }
+    function pointerCenter() {
+      const pts = Array.from(gesture.pointers.values());
+      return { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+    }
+    function onReaderPointerDown(e) {
+      if (!reader.book) return;
+      try { e.currentTarget.setPointerCapture(e.pointerId); } catch (err) { /* 合成イベント等 */ }
+      gesture.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (gesture.pointers.size === 2) {
+        clearTimeout(gesture.tapTimer);
+        gesture.mode = 'pinch';
+        gesture.pinchDist = Math.max(1, pointerDistance());
+        gesture.pinchScale = zoomState.scale;
+        const center = pointerCenter();
+        gesture.pinchCenterX = center.x;
+        gesture.pinchCenterY = center.y;
+        gesture.panStartX = zoomState.x;
+        gesture.panStartY = zoomState.y;
+        const target = zoomTargetForEvent(e);
+        if (target && zoomState.scale === 1) zoomState.target = target;
+        e.preventDefault();
+      } else if (gesture.pointers.size === 1) {
+        gesture.mode = 'maybe';
+        gesture.startX = e.clientX;
+        gesture.startY = e.clientY;
+        gesture.startT = Date.now();
+        gesture.panStartX = zoomState.x;
+        gesture.panStartY = zoomState.y;
       }
-      touchStart = null;
-    }, { passive: true });
-    let swipeStartX = null;
-    $('pageStage').addEventListener('touchstart', e => {
-      swipeStartX = e.touches[0].clientX;
-    }, { passive: true });
-    $('pageStage').addEventListener('touchend', e => {
-      if (swipeStartX === null) return;
-      const dx = e.changedTouches[0].clientX - swipeStartX;
-      swipeStartX = null;
-      if (Math.abs(dx) < 56) return;
-      const swipedRight = dx > 0;
-      const forward = settings.direction === 'rtl' ? swipedRight : !swipedRight;
-      turnPage(forward ? 1 : -1);
-    }, { passive: true });
+    }
+    function onReaderPointerMove(e) {
+      if (!gesture.pointers.has(e.pointerId)) return;
+      gesture.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (gesture.mode === 'pinch' && gesture.pointers.size >= 2) {
+        const center = pointerCenter();
+        const scale = gesture.pinchScale * pointerDistance() / gesture.pinchDist;
+        setZoom(scale,
+          gesture.panStartX + center.x - gesture.pinchCenterX,
+          gesture.panStartY + center.y - gesture.pinchCenterY,
+          zoomState.target || zoomTargetForEvent(e));
+        e.preventDefault();
+        return;
+      }
+      if (gesture.pointers.size !== 1) return;
+      const dx = e.clientX - gesture.startX;
+      const dy = e.clientY - gesture.startY;
+      if (zoomState.scale > 1) {
+        gesture.mode = 'pan';
+        setZoom(zoomState.scale, gesture.panStartX + dx, gesture.panStartY + dy, zoomState.target);
+        e.preventDefault();
+      } else if (Math.abs(dx) > 12 || Math.abs(dy) > 12) {
+        gesture.mode = 'drag';
+      }
+    }
+    function onReaderPointerUp(e) {
+      if (!gesture.pointers.has(e.pointerId)) return;
+      gesture.pointers.delete(e.pointerId);
+      gesture.suppressClickUntil = Date.now() + 600;
+      if (gesture.mode === 'pinch') {
+        if (gesture.pointers.size === 0) {
+          gesture.mode = null;
+          if (zoomState.scale <= 1.05) resetZoom();
+        } else {
+          gesture.mode = 'ignore'; // 残った指では送りもパンも始めない
+        }
+        return;
+      }
+      if (gesture.mode === 'ignore') {
+        if (gesture.pointers.size === 0) gesture.mode = null;
+        return;
+      }
+      if (gesture.pointers.size > 0) return;
+      const dx = e.clientX - gesture.startX;
+      const dy = e.clientY - gesture.startY;
+      const dt = Date.now() - gesture.startT;
+      const mode = gesture.mode;
+      gesture.mode = null;
+      if (mode === 'pan') return; // 拡大中はページ送り無効
+      if (reader.mode === 'page' && zoomState.scale === 1 && Math.abs(dx) >= 56) {
+        const swipedRight = dx > 0;
+        const forward = settings.direction === 'rtl' ? swipedRight : !swipedRight;
+        turnPage(forward ? 1 : -1);
+        return;
+      }
+      if (Math.abs(dx) >= 12 || Math.abs(dy) >= 12 || dt >= 400) return;
+      // タップ。ダブルタップ（拡大切替）と区別するため少し待つ
+      const now = Date.now();
+      if (now - gesture.lastTapT < 320
+        && Math.hypot(e.clientX - gesture.lastTapX, e.clientY - gesture.lastTapY) < 48) {
+        clearTimeout(gesture.tapTimer);
+        gesture.lastTapT = 0;
+        if (zoomState.scale > 1) resetZoom();
+        else {
+          const target = zoomTargetForEvent(e);
+          if (target) {
+            const scale = 2.5;
+            setZoom(scale,
+              -(scale - 1) * (e.clientX - window.innerWidth / 2),
+              -(scale - 1) * (e.clientY - window.innerHeight / 2),
+              target);
+          }
+        }
+        return;
+      }
+      gesture.lastTapT = now;
+      gesture.lastTapX = e.clientX;
+      gesture.lastTapY = e.clientY;
+      const tapX = e.clientX;
+      clearTimeout(gesture.tapTimer);
+      gesture.tapTimer = setTimeout(() => {
+        gesture.lastTapT = 0;
+        if (zoomState.scale === 1) readerTapAction(tapX);
+      }, 250);
+    }
+    ['pageStage', 'verticalStage'].forEach(id => {
+      const stage = $(id);
+      stage.addEventListener('pointerdown', onReaderPointerDown);
+      stage.addEventListener('pointermove', onReaderPointerMove);
+      stage.addEventListener('pointerup', onReaderPointerUp);
+      stage.addEventListener('pointercancel', onReaderPointerUp);
+    });
+    // ポインタを伴わないクリック（マウス等のフォールバック）
+    $('pageStage').addEventListener('click', e => {
+      if (Date.now() < gesture.suppressClickUntil) return;
+      if (zoomState.scale > 1) return;
+      readerTapAction(e.clientX);
+    });
+    // 長押しメニュー（画像を開く／ダウンロード）を出さない。入力欄だけ通常通り
+    document.addEventListener('contextmenu', e => {
+      if (e.target.closest && e.target.closest('input, textarea, select')) return;
+      e.preventDefault();
+    });
+    document.addEventListener('dragstart', e => {
+      if (e.target.tagName === 'IMG') e.preventDefault();
+    });
     document.addEventListener('keydown', e => {
       if (!$('reader').classList.contains('open')) return;
       if (e.key === 'ArrowLeft') turnPage(settings.direction === 'rtl' ? 1 : -1);
@@ -1954,9 +2192,26 @@ https://github.com/nodeca/pako/blob/main/LICENSE
 
     /* ===== 詳細 ===== */
     let detailPreviewUrls = [];
+    let detailPreviewObserver = null;
+    let detailPreviewQueue = [];
+    let detailPreviewActive = 0;
+    let detailPreviewGeneration = 0;
     function clearDetailPreview() {
+      detailPreviewGeneration++;
+      detailPreviewQueue = [];
+      if (detailPreviewObserver) { detailPreviewObserver.disconnect(); detailPreviewObserver = null; }
       detailPreviewUrls.forEach(url => URL.revokeObjectURL(url));
       detailPreviewUrls = [];
+    }
+    function pumpDetailPreviewQueue() {
+      while (detailPreviewActive < 4 && detailPreviewQueue.length) {
+        const job = detailPreviewQueue.shift();
+        detailPreviewActive++;
+        job().finally(() => {
+          detailPreviewActive--;
+          pumpDetailPreviewQueue();
+        });
+      }
     }
     function metaGroup(label, chipsHtml) {
       return `<div class="meta-group"><div class="meta-label">${label}</div>
@@ -1988,14 +2243,18 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       if ((book.tags || []).length) {
         meta += metaGroup('タグ', book.tags.map(filterChip).join(''));
       }
+      const cachedCountNow = book.type === 'local'
+        ? (book.cachedCount == null ? book.pageCount : book.cachedCount) : 0;
+      const canDownloadAll = book.type === 'local' && !book.localOnly
+        && !!syncToken() && cachedCountNow < book.pageCount;
       if (book.type === 'local') {
-        const cached = book.cachedCount == null ? book.pageCount : book.cachedCount;
+        const cached = cachedCountNow;
         const dlLabel = cached >= book.pageCount ? 'ダウンロード済み'
           : cached > 0 ? cached + ' / ' + book.pageCount + 'ページ DL済み' : '未ダウンロード（開くと落とします）';
         const upLabel = book.localOnly ? 'ローカルのみ（同期しない）'
           : !syncToken() ? '同期未接続'
           : (book.uploadedCount || 0) >= book.pageCount ? 'バックアップ済み' : 'バックアップ待ち';
-        meta += metaGroup('同期', `<span class="meta-chip plain">${dlLabel}</span>`
+        meta += metaGroup('同期', `<span class="meta-chip plain" id="detailDlChip">${dlLabel}</span>`
           + `<span class="meta-chip plain">${upLabel}</span>`);
       }
       const readLabel = book.type === 'link' ? 'Discordで開く'
@@ -2019,9 +2278,13 @@ https://github.com/nodeca/pako/blob/main/LICENSE
           <button class="btn" id="detailReadBtn">${readLabel}</button>
           ${book.type === 'local' && book.progressPage > 0
             ? '<button class="btn sub" id="detailRestartBtn" style="flex:0 0 auto;width:auto;padding-left:22px;padding-right:22px">最初から</button>' : ''}
+          ${canDownloadAll
+            ? `<button class="btn sub" id="detailDownloadAllBtn" style="flex:1 1 100%">全ページをこの端末へ読み込む（残り${book.pageCount - cachedCountNow}ページ）</button>
+               <div id="detailDownloadProgress"><div class="dl-track"><div id="detailDownloadFill"></div></div>
+               <div id="detailDownloadLabel"></div></div>` : ''}
         </div>
         <div class="detail-body" style="padding-top:20px">${meta}</div>
-        ${book.type === 'local' ? '<div class="preview-head">ページプレビュー</div><div id="previewRow"></div>' : ''}
+        ${book.type === 'local' ? `<div class="preview-head">ページプレビュー（全${book.pageCount}ページ）</div><div id="previewRow"></div>` : ''}
         <div class="detail-actions">
           <div class="btn-row">
             <button class="btn sub" id="detailEditBtn">情報を編集</button>
@@ -2049,6 +2312,8 @@ https://github.com/nodeca/pako/blob/main/LICENSE
         touchBook(book);
         openReader(book);
       });
+      const downloadAllBtn = $('detailDownloadAllBtn');
+      if (downloadAllBtn) downloadAllBtn.addEventListener('click', () => downloadAllPages(book));
       const exportBtn = $('detailExportBtn');
       if (exportBtn) exportBtn.addEventListener('click', () => exportBookZip(book));
       $('detailEditBtn').addEventListener('click', () => showEdit(book));
@@ -2069,24 +2334,121 @@ https://github.com/nodeca/pako/blob/main/LICENSE
         toast('削除しました');
       });
 
-      // ページプレビュー（先頭8ページ）
+      // ページプレビュー（全ページ。サムネイルは見えた所から遅延読み込み）
       if (book.type === 'local') {
         const row = $('previewRow');
-        const count = Math.min(8, book.pageCount);
-        for (let i = 0; i < count; i++) {
-          const blob = await getPageBlob(book, i);
-          if (!blob || !$('detailOverlay').classList.contains('open')) break;
-          const pvUrl = URL.createObjectURL(blob);
-          detailPreviewUrls.push(pvUrl);
+        const generation = detailPreviewGeneration;
+        const fragment = document.createDocumentFragment();
+        for (let i = 0; i < book.pageCount; i++) {
           const pv = document.createElement('div');
-          pv.className = 'pv';
-          pv.innerHTML = `<img src="${pvUrl}" alt=""><span>${i + 1}</span>`;
+          pv.className = 'pv' + (i === (book.progressPage || 0) ? ' current' : '');
+          pv.dataset.index = i;
+          pv.innerHTML = `<span>${i + 1}</span>`;
           pv.addEventListener('click', () => {
             book.progressPage = i;
             openReader(book);
           });
-          row.appendChild(pv);
+          fragment.appendChild(pv);
         }
+        row.appendChild(fragment);
+        detailPreviewObserver = new IntersectionObserver(entries => {
+          entries.forEach(entry => {
+            if (!entry.isIntersecting) return;
+            const pv = entry.target;
+            detailPreviewObserver.unobserve(pv);
+            const index = Number(pv.dataset.index);
+            detailPreviewQueue.push(async () => {
+              if (generation !== detailPreviewGeneration) return;
+              const blob = await getPageBlob(book, index);
+              if (generation !== detailPreviewGeneration) return;
+              if (!blob) { pv.classList.add('unavailable'); return; }
+              const thumb = await shrinkImage(blob, 220, 0.72);
+              if (generation !== detailPreviewGeneration) return;
+              const pvUrl = URL.createObjectURL(thumb.blob);
+              detailPreviewUrls.push(pvUrl);
+              const img = document.createElement('img');
+              img.alt = '';
+              img.src = pvUrl;
+              pv.insertBefore(img, pv.firstChild);
+            });
+            pumpDetailPreviewQueue();
+          });
+        }, { root: $('detailSheet'), rootMargin: '600px 0px 600px 0px' });
+        row.querySelectorAll('.pv').forEach(pv => detailPreviewObserver.observe(pv));
+      }
+    }
+
+    /* ===== 全ページ一括読み込み ===== */
+    const downloadingBooks = new Set();
+    async function downloadAllPages(book) {
+      if (book.localOnly || !syncToken() || downloadingBooks.has(book.id)) return;
+      downloadingBooks.add(book.id);
+      const btn = $('detailDownloadAllBtn');
+      const progress = $('detailDownloadProgress');
+      const fill = $('detailDownloadFill');
+      const label = $('detailDownloadLabel');
+      const setUi = (done, total, text) => {
+        if (progress) progress.classList.add('open');
+        if (fill) fill.style.width = total ? Math.round(done / total * 100) + '%' : '0%';
+        if (label) label.textContent = text;
+        if (btn) { btn.disabled = true; btn.textContent = text; }
+      };
+      try {
+        const cachedIndexes = new Set(await dbCachedPageIndexes(book.id));
+        const missing = [];
+        for (let i = 0; i < book.pageCount; i++) {
+          if (!cachedIndexes.has(i)) missing.push(i);
+        }
+        if (!missing.length) {
+          book.cachedCount = book.pageCount;
+          await dbPutBook(book);
+          setUi(book.pageCount, book.pageCount, '全ページ読み込み済みです');
+          renderAll();
+          return;
+        }
+        let done = 0;
+        let failed = 0;
+        let cursor = 0;
+        setUi(0, missing.length, '読み込んでいます… 0 / ' + missing.length + 'ページ');
+        const worker = async () => {
+          while (cursor < missing.length) {
+            const index = missing[cursor++];
+            const blob = await getPageBlob(book, index);
+            if (!blob) failed++;
+            done++;
+            setUi(done, missing.length,
+              '読み込んでいます… ' + done + ' / ' + missing.length + 'ページ');
+          }
+        };
+        await Promise.all([worker(), worker(), worker()]);
+        const after = await dbCachedPageIndexes(book.id);
+        book.cachedCount = Math.min(book.pageCount, after.length);
+        await dbPutBook(book);
+        const chip = $('detailDlChip');
+        if (chip) {
+          chip.textContent = book.cachedCount >= book.pageCount ? 'ダウンロード済み'
+            : book.cachedCount + ' / ' + book.pageCount + 'ページ DL済み';
+        }
+        if (failed) {
+          if (btn) {
+            btn.disabled = false;
+            btn.textContent = '全ページをこの端末へ読み込む（残り'
+              + (book.pageCount - book.cachedCount) + 'ページ）';
+          }
+          if (label) label.textContent = failed + 'ページ読み込めませんでした。もう一度押すと続きから試します。';
+          toast(failed + 'ページ読み込めませんでした');
+        } else {
+          setUi(missing.length, missing.length, '全ページ読み込み済みです');
+          toast('全ページをこの端末へ読み込みました');
+        }
+        renderAll();
+      } catch (e) {
+        console.error(e);
+        if (btn) btn.disabled = false;
+        if (label) label.textContent = '読み込みに失敗しました: ' + (e.message || e);
+        toast('読み込みに失敗しました');
+      } finally {
+        downloadingBooks.delete(book.id);
       }
     }
 
