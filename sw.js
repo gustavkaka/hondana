@@ -1,4 +1,4 @@
-const CACHE_NAME = 'hondana-v6'; // ★更新時はここを v7, v8 と上げていきます
+const CACHE_NAME = 'hondana-v7'; // ★更新時はここを v8, v9 と上げていきます
 
 // アプリの動作に必須のもの：どれか失敗したらインストール自体を失敗扱いにする
 const CORE_ASSETS = [
